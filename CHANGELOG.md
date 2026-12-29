@@ -4,6 +4,19 @@
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-29
+
+### Changed
+
+- 适配 DSH 0.3.0：`lib/http.js` 的 HTTP 端点不再自己调用 `ctx.connection.admit`，改为在 `ctx.webServer.register` 上声明 `auth: 'required'`，由 WebServer 做 host/origin 围栏和凭据认证，再把已认证的 Peer 交给 handler；handler 只再检查 `peer.principal.kind === 'owner'` 与 CSRF 头。DSH 0.3 起 Connection 把凭据校验移到 `connection.authentication` 子服务，直接调 `admit` 会抛 `cannot get property "connection.authentication" without inject` 导致端点全部 403，所以 `ctx.connection` 的注入也去掉了。
+- `engines.dsh` 从 `>=0.2.2-rc.1 <0.2.3-0` 改为 `^0.3.0-rc.4`：支持 0.3.0-rc.4 起的 0.3.x；0.2.2 那一代留在 0.4.4。中英文 README 的兼容性表格、徽章、运行要求、已知限制、路线图和 CI 表同步到新范围，并写清 0.3 的认证变化和不再支持的版本。
+- CI 与发版流水线 pin 的 `DSH_VERSION` 从 `0.2.2-rc.5` 提到 `0.3.0-rc.4`。
+- 测试跟着新的 Peer 契约调整：`test/http.test.mjs` 与 `test/smoke-host.mjs` 不再 stub `connection.admit`，改为把 WebServer 的 Peer 直接传给 handler，并断言路由带 `auth: 'required'`；`test/e2e-host.mjs` 的匿名请求现在由 WebServer 认证门先行拒绝（纯文本 401），不再断言 JSON 错误包；客户端契约（slot、`inputActions`、`configForms`、`useSessionStatus`）没变，`client.js` 无需改动。
+
+### Tests
+
+- DSH `0.3.0-rc.4`（本机桌面版自带）上真实宿主 e2e 14 项、浏览器 e2e 9 项全部通过；typecheck、108 项单测、宿主 smoke、pack check 通过。
+
 ## [0.4.4] - 2026-11-24
 
 ### Changed
@@ -158,7 +171,8 @@
   `defaultPrevented` checks), click-to-accept through `inputActions` with a
   `draftRev` CAS, `Esc`/`✕` dismissal.
 
-[Unreleased]: https://github.com/wangxiaocuo/dsh-composer-prefill/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/wangxiaocuo/dsh-composer-prefill/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/wangxiaocuo/dsh-composer-prefill/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/wangxiaocuo/dsh-composer-prefill/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/wangxiaocuo/dsh-composer-prefill/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/wangxiaocuo/dsh-composer-prefill/compare/v0.4.1...v0.4.2

@@ -72,7 +72,7 @@ jobs:
         env:
           # Same pin as ci.yml: the newest DSH release this plugin is
           # regression-tested against, kept inside `engines.dsh`.
-          DSH_VERSION: 0.2.2-rc.5
+          DSH_VERSION: 0.3.0-rc.4
         run: |
           CLI_DIR="$RUNNER_TEMP/dsh-cli"
           mkdir -p "$CLI_DIR"

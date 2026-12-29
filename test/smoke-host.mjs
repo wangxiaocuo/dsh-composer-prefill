@@ -85,10 +85,10 @@ function prepared(config, chunks) {
 }
 
 /**
- * @param {{ admit?: () => unknown, script?: unknown[] }} [overrides] service overrides.
- * @returns {{ ctx: object, routes: any[], calls: { prepare: number }, session: object }} harness.
+ * @param {{ peer?: object | null, script?: unknown[] }} [overrides] service overrides.
+ * @returns {{ ctx: object, routes: any[], calls: { prepare: number }, session: object, peer: object | null }} harness.
  */
-function harness({ admit, script } = {}) {
+function harness({ peer = { principal: { kind: 'owner' } }, script } = {}) {
   const routes = []
   const calls = { prepare: 0 }
   const session = {
@@ -101,7 +101,6 @@ function harness({ admit, script } = {}) {
   }
   const ctx = {
     sessions: { get: () => session },
-    connection: { admit: admit ?? (() => ({ peer: { principal: { kind: 'owner' } } })) },
     webServer: {
       register: (route) => {
         routes.push(route)
@@ -124,7 +123,7 @@ function harness({ admit, script } = {}) {
     fiber: { entry: { options: { id: 'include:composer-prefill' } } },
     effect: (fn) => fn(),
   }
-  return { ctx, routes, calls, session }
+  return { ctx, routes, calls, session, peer }
 }
 
 /**
@@ -151,7 +150,7 @@ async function call(harnessed, options = {}) {
     body: options.body ?? (path === PREFS ? '{}' : JSON.stringify({ sessionId: 's1' })),
   })
   const { res } = fakeResponse()
-  const pending = handlerFor(harnessed, path)(req, res)
+  const pending = handlerFor(harnessed, path)(req, res, harnessed.peer ?? undefined)
   emit()
   await pending
   return { status: res.statusCode, json: res.body === '' ? undefined : JSON.parse(res.body) }
@@ -159,9 +158,10 @@ async function call(harnessed, options = {}) {
 
 // 1. Declared services and both routes.
 {
-  for (const service of ['sessions', 'connection', 'webServer', 'llm', 'agentDefaultModel']) {
+  for (const service of ['sessions', 'webServer', 'llm', 'agentDefaultModel']) {
     assert.ok(mod.inject.includes(service), `inject declares ${service}`)
   }
+  assert.ok(!mod.inject.includes('connection'), 'connection is no longer injected directly')
   const { ctx, routes } = harness()
   mod.apply(ctx, { showPredictions: true })
   assert.deepEqual(
@@ -170,10 +170,11 @@ async function call(harnessed, options = {}) {
     'both endpoints are registered as exact routes',
   )
   assert.ok(routes.every((route) => route.kind === 'exact'))
+  assert.ok(routes.every((route) => route.auth === 'required'), 'routes require the WebServer auth gate')
   console.log('ok inject + routes:', mod.inject.join(', '))
 }
 
-// 2. Guards: method, CSRF, trust, ownership, malformed body.
+// 2. Guards: method, CSRF, ownership (the WebServer admits and passes the Peer), malformed body.
 {
   const guarded = harness()
   mod.apply(guarded.ctx, { showPredictions: true })
@@ -181,17 +182,13 @@ async function call(harnessed, options = {}) {
   assert.equal((await call(guarded, { method: 'GET' })).status, 405, 'GET is rejected')
   assert.equal((await call(guarded, { headers: { [CSRF]: '0' } })).status, 403, 'missing CSRF proof is rejected')
 
-  const rejected = harness({ admit: () => ({ rejection: 401 }) })
-  mod.apply(rejected.ctx, { showPredictions: true })
-  assert.equal((await call(rejected)).status, 401, 'a refused admission keeps its status')
-
-  const foreign = harness({ admit: () => ({ peer: { principal: { kind: 'api' } } }) })
+  const foreign = harness({ peer: { principal: { kind: 'api' } } })
   mod.apply(foreign.ctx, { showPredictions: true })
   assert.equal((await call(foreign)).status, 403, 'only the owner principal may predict')
 
   assert.equal((await call(guarded, { body: '{nope' })).status, 400, 'malformed JSON is rejected')
   assert.equal((await call(guarded, { path: PREFS, method: 'GET' })).status, 405, 'prefs rejects GET too')
-  console.log('ok guards: method / CSRF / trust / owner / body (both endpoints)')
+  console.log('ok guards: method / CSRF / owner / body (both endpoints)')
 }
 
 // 3. End to end: one suggestion, sanitized, cached by session offset.

@@ -1,6 +1,7 @@
 /**
- * Unit tests for `lib/http.js`: route registration, the Connection owner fence,
- * request parsing/limits, abort-on-close and the JSON response contract.
+ * Unit tests for `lib/http.js`: route registration, the owner-Peer check on the
+ * WebServer-admitted Peer, request parsing/limits, abort-on-close and the JSON
+ * response contract.
  *
  * Request/response stand-ins mirror the shapes at the top of
  * `test/smoke-host.mjs`, so the whole pipeline runs without a live server or
@@ -74,11 +75,14 @@ function jsonOf(res) {
 
 /**
  * @param {Function} handler the registered route handler.
- * @param {{ req?: object, res?: object, body?: string | string[], finish?: 'end' | 'error' | 'aborted' | 'none' }} [options] request shape.
+ * @param {{ req?: object, res?: object, body?: string | string[], finish?: 'end' | 'error' | 'aborted' | 'none', peer?: object | null }} [options] request shape.
  * @returns {Promise<object>} the fake response after the handler settles.
  */
-async function invoke(handler, { req = authorizedRequest(), res = fakeResponse(), body, finish = 'end' } = {}) {
-  const pending = handler(req, res)
+async function invoke(
+  handler,
+  { req = authorizedRequest(), res = fakeResponse(), body, finish = 'end', peer = { principal: { kind: 'owner' } } } = {},
+) {
+  const pending = handler(req, res, peer ?? undefined)
   if (body !== undefined) {
     for (const piece of Array.isArray(body) ? body : [body]) req.emit('data', Buffer.from(piece))
   }
@@ -110,10 +114,10 @@ function tick() {
 /**
  * Register both endpoints against a stubbed context.
  *
- * @param {{ admit?: Function, predict?: Function, prefs?: Function }} [options] stubs.
+ * @param {{ predict?: Function, prefs?: Function }} [options] stubs.
  * @returns {{ routes: object[], effects: string[], calls: { predict: object[], prefs: object[] }, handlerFor: (path: string) => Function, disposed: Function[] }} harness.
  */
-function makeApi({ admit, predict, prefs } = {}) {
+function makeApi({ predict, prefs } = {}) {
   const routes = []
   const effects = []
   const disposed = []
@@ -125,7 +129,6 @@ function makeApi({ admit, predict, prefs } = {}) {
         return () => {}
       },
     },
-    connection: { admit: admit ?? (() => ({ peer: { principal: { kind: 'owner' } } })) },
     effect(fn, label) {
       effects.push(label)
       disposed.push(fn())
@@ -157,11 +160,12 @@ test('both endpoints are registered as exact routes under the shared base', asyn
   const api = makeApi()
   assert.deepEqual(api.routes.map((route) => route.path), [PREDICT, PREFS])
   assert.ok(api.routes.every((route) => route.kind === 'exact'))
+  assert.ok(api.routes.every((route) => route.auth === 'required'), 'routes require the WebServer auth gate')
   assert.deepEqual(api.effects, [`composer-prefill: route ${PREDICT}`, `composer-prefill: route ${PREFS}`])
   for (const dispose of api.disposed) assert.doesNotThrow(() => dispose())
 })
 
-test('a non-POST method is rejected before any auth or body work', async () => {
+test('a non-POST method is rejected before CSRF or body work', async () => {
   for (const method of ['GET', 'PUT', 'post']) {
     const api = makeApi()
     const res = await invoke(api.handlerFor(PREDICT), { req: authorizedRequest({ method }), finish: 'none' })
@@ -172,63 +176,24 @@ test('a non-POST method is rejected before any auth or body work', async () => {
   }
 })
 
-test('a throwing admission service is forbidden', async () => {
-  const api = makeApi({
-    admit: () => {
-      throw new Error('untrusted origin')
-    },
-  })
-  const res = await invoke(api.handlerFor(PREDICT), { body: JSON.stringify({ sessionId: 's1' }) })
-  assert.equal(res.statusCode, 403)
-  assert.equal(jsonOf(res).error.code, 'forbidden')
-  assert.equal(api.calls.predict.length, 0)
-})
-
-test('a refused admission keeps the Connection status', async () => {
-  const api = makeApi({ admit: () => ({ rejection: 401 }) })
-  const res = await invoke(api.handlerFor(PREFS), { body: '{}' })
-  assert.equal(res.statusCode, 401)
-  assert.equal(jsonOf(res).ok, false)
-  assert.equal(api.calls.prefs.length, 0)
-})
-
-test('only an owner principal may use the endpoints', async () => {
-  for (const admission of [{ peer: { principal: { kind: 'api' } } }, {}, { peer: {} }]) {
-    const api = makeApi({ admit: () => admission })
-    const res = await invoke(api.handlerFor(PREDICT), { body: JSON.stringify({ sessionId: 's1' }) })
-    assert.equal(res.statusCode, 403, JSON.stringify(admission))
+test('only an owner Peer may use the endpoints', async () => {
+  for (const peer of [null, {}, { principal: { kind: 'api' } }, { principal: {} }]) {
+    const api = makeApi()
+    const res = await invoke(api.handlerFor(PREDICT), { body: JSON.stringify({ sessionId: 's1' }), peer })
+    assert.equal(res.statusCode, 403, JSON.stringify(peer))
     assert.match(jsonOf(res).error.message, /Only the owner/)
     assert.equal(api.calls.predict.length, 0)
   }
 })
 
 test('the same-origin CSRF header is required', async () => {
-  for (const headers of [{}, { [CSRF_HEADER]: '0' }, { [CSRF_HEADER]: 'true' }]) {
+  for (const headers of [{}, { [CSRF_HEADER]: '0' }, { [CSRF_HEADER]: 'true' }, { [CSRF_HEADER]: ['1'] }]) {
     const api = makeApi()
     const res = await invoke(api.handlerFor(PREDICT), { req: fakeRequest({ headers }), body: JSON.stringify({ sessionId: 's1' }) })
     assert.equal(res.statusCode, 403)
     assert.match(jsonOf(res).error.message, new RegExp(CSRF_HEADER))
     assert.equal(api.calls.predict.length, 0)
   }
-})
-
-test('the admitted headers are a Fetch-shaped bag', async () => {
-  let seen
-  const api = makeApi({
-    admit: ({ headers }) => {
-      seen = headers
-      return { peer: { principal: { kind: 'owner' } } }
-    },
-  })
-  await invoke(api.handlerFor(PREFS), {
-    req: authorizedRequest({ headers: { 'x-multi': ['a', 'b'], 'x-skip': undefined, 'x-one': '1' } }),
-    body: '{}',
-  })
-  assert.ok(seen instanceof Headers)
-  assert.equal(seen.get('x-multi'), 'a, b', 'array headers are appended in order')
-  assert.equal(seen.get('x-skip'), null, 'undefined headers are skipped')
-  assert.equal(seen.get('x-one'), '1')
-  assert.equal(seen.get(CSRF_HEADER), '1')
 })
 
 test('a malformed JSON body is a bad request', async () => {
@@ -320,7 +285,7 @@ test('closing the request aborts the in-flight handler signal', async () => {
   const req = authorizedRequest()
   const res = fakeResponse()
 
-  const pending = api.handlerFor(PREDICT)(req, res)
+  const pending = api.handlerFor(PREDICT)(req, res, { principal: { kind: 'owner' } })
   req.emit('data', Buffer.from(JSON.stringify({ sessionId: 's1' })))
   req.emit('end')
   await tick()

@@ -5,8 +5,9 @@
  * installed as a bundle in a generated `web` profile, redeems the launch token
  * and then hits the plugin's real HTTP surface. This is the only check that
  * proves the bundle loads inside a real Host: the config schema resolves, the
- * exact routes are registered, `ctx.connection.admit` accepts a real browser
- * session, and the no-model paths answer correctly.
+ * exact routes are registered, the WebServer auth gate admits a real browser
+ * session (and hands its owner Peer to the handler), and the no-model paths
+ * answer correctly.
  *
  * Run: node test/e2e-host.mjs
  *
@@ -83,8 +84,7 @@ try {
 
   const anonymous = await api.call(`${ROUTE_BASE}/prefs`, { body: {}, cookie: false })
   assert.ok(anonymous.status === 401 || anonymous.status === 403, `anonymous status ${anonymous.status}`)
-  assert.equal(anonymous.body?.ok, false)
-  pass('the Connection fence rejects a request without a browser session')
+  pass('the WebServer auth gate rejects a request without a browser session')
 
   const noCsrf = await api.call(`${ROUTE_BASE}/prefs`, { body: {}, csrf: false })
   assert.equal(noCsrf.status, 403)

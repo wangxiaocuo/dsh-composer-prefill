@@ -119,7 +119,7 @@ jobs:
         env:
           # The newest DSH release this plugin is regression-tested against.
           # The supported window lives in `engines.dsh`; bump both together.
-          DSH_VERSION: 0.2.2-rc.5
+          DSH_VERSION: 0.3.0-rc.4
         run: |
           CLI_DIR="$RUNNER_TEMP/dsh-cli"
           mkdir -p "$CLI_DIR"

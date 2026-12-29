@@ -12,7 +12,6 @@ import '@deepseek-ai/cordis'
 declare module '@deepseek-ai/cordis' {
   interface Context {
     sessions?: any
-    connection?: any
     webServer?: any
     llm?: any
     agentDefaultModel?: any

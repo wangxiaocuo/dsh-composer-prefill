@@ -5,10 +5,11 @@ import { createPredictions } from './lib/predictions.js'
 /**
  * Host services this plugin cannot work without.
  *
- * `webServer` is used directly to register our exact routes; `connection` runs
- * the host/origin fence and the owner check for them.
+ * `webServer` registers our exact routes; since DSH 0.3.0-rc.4 its `auth:
+ * 'required'` policy runs the Connection host/origin fence and credential
+ * check, and the handler receives the admitted Peer directly.
  */
-export const inject = ['sessions', 'connection', 'webServer', 'llm', 'agentDefaultModel']
+export const inject = ['sessions', 'webServer', 'llm', 'agentDefaultModel']
 
 /**
  * Tunables for composer predictions. The schema is projected into the Plugin
